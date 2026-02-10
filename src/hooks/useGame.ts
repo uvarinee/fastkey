@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Level, GameState } from '../types';
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz';
+const DIGITS = '123456789';
 const WORDS = [
   'apple', 'banana', 'cherry', 'date', 'elderberry', 'fig', 'grape', 'honeydew', 'kiwi', 'lemon', 'mango',
   'nectarine', 'orange', 'papaya', 'quince', 'raspberry', 'strawberry', 'tangerine', 'vanilla', 'watermelon',
@@ -29,28 +30,54 @@ const shuffle = <T,>(items: T[]): T[] => {
   return copy;
 };
 
-const sentenceFromIndex = (index: number): string => {
+const pickDigit = (index: number): string => DIGITS[index % DIGITS.length];
+
+const shouldAddDigit = (lvl: Level, index: number): boolean => {
+  switch (lvl) {
+    case 'keys':
+      return (index + 1) % 5 === 0;
+    case 'words':
+      return (index + 2) % 4 === 0;
+    case 'sentences':
+      return (index + 1) % 3 === 0;
+    case 'paragraphs':
+      return (index + 1) % 4 === 0;
+    case 'articles':
+      return (index + 1) % 5 === 0;
+    default:
+      return false;
+  }
+};
+
+const sentenceFromIndex = (index: number, withDigit = false): string => {
   const s = SUBJECTS[index % SUBJECTS.length];
   const v = VERBS[(index * 3 + 1) % VERBS.length];
   const o = OBJECTS[(index * 5 + 2) % OBJECTS.length];
   const e = ENDINGS[(index * 7 + 3) % ENDINGS.length];
-  return `${s} ${v} ${o} ${e}`;
+  if (!withDigit) {
+    return `${s} ${v} ${o} ${e}`;
+  }
+
+  const digit = pickDigit(index * 2 + 1);
+  return `${s} ${v} ${digit} ${o} ${e}`;
 };
 
-const paragraphFromIndex = (index: number): string => {
+const paragraphFromIndex = (index: number, withDigit = false): string => {
   const count = 3 + (index % 2);
+  const digitSentence = withDigit ? index % count : -1;
   const parts: string[] = [];
   for (let i = 0; i < count; i += 1) {
-    parts.push(sentenceFromIndex(index * 4 + i));
+    parts.push(sentenceFromIndex(index * 4 + i, i === digitSentence));
   }
   return parts.join(' ');
 };
 
-const articleFromIndex = (index: number): string => {
+const articleFromIndex = (index: number, withDigit = false): string => {
   const count = 2 + (index % 3);
+  const digitParagraph = withDigit ? index % count : -1;
   const parts: string[] = [];
   for (let i = 0; i < count; i += 1) {
-    parts.push(paragraphFromIndex(index * 3 + i));
+    parts.push(paragraphFromIndex(index * 3 + i, i === digitParagraph));
   }
   return parts.join(' ');
 };
@@ -71,6 +98,7 @@ export const useGame = () => {
     articles: 0,
   });
   const keyPoolRef = useRef<string[]>(shuffle(ALPHABET.split('')));
+  const keyLetterCounterRef = useRef(0);
 
   const [gameState, setGameState] = useState<GameState>('splash');
   const [level, setLevel] = useState<Level>('keys');
@@ -100,17 +128,28 @@ export const useGame = () => {
 
   const getUniqueContent = useCallback((lvl: Level): string => {
     if (lvl === 'keys') {
-      if (counterRef.current.keys >= keyPoolRef.current.length) {
-        keyPoolRef.current = shuffle(ALPHABET.split(''));
-        counterRef.current.keys = 0;
-      }
-      const keyCandidate = keyPoolRef.current[counterRef.current.keys];
+      const keyIndex = counterRef.current.keys;
       counterRef.current.keys += 1;
+
+      if (shouldAddDigit('keys', keyIndex)) {
+        return pickDigit(keyIndex + 2);
+      }
+
+      if (keyLetterCounterRef.current >= keyPoolRef.current.length) {
+        keyPoolRef.current = shuffle(ALPHABET.split(''));
+        keyLetterCounterRef.current = 0;
+      }
+      const keyCandidate = keyPoolRef.current[keyLetterCounterRef.current];
+      keyLetterCounterRef.current += 1;
       return keyCandidate;
     }
 
     if (lvl === 'sentences') {
-      const sentenceCandidate = sentenceFromIndex(counterRef.current.sentences);
+      const sentenceIndex = counterRef.current.sentences;
+      const sentenceCandidate = sentenceFromIndex(
+        sentenceIndex,
+        shouldAddDigit('sentences', sentenceIndex),
+      );
       counterRef.current.sentences += 1;
       return sentenceCandidate;
     }
@@ -122,13 +161,31 @@ export const useGame = () => {
       let candidate = '';
 
       if (lvl === 'words') {
-        candidate = WORDS[counterRef.current.words % WORDS.length];
+        const wordIndex = counterRef.current.words;
+        const baseWord = WORDS[wordIndex % WORDS.length];
+        if (shouldAddDigit('words', wordIndex)) {
+          const digit = pickDigit(wordIndex + 3);
+          // Word indices with digits follow a step of 4, so use a slower counter
+          // to alternate placement and avoid "digit only at start".
+          const digitAtStart = Math.floor(wordIndex / 4) % 2 === 0;
+          candidate = digitAtStart ? `${digit} ${baseWord}` : `${baseWord} ${digit}`;
+        } else {
+          candidate = baseWord;
+        }
         counterRef.current.words += 1;
       } else if (lvl === 'paragraphs') {
-        candidate = paragraphFromIndex(counterRef.current.paragraphs);
+        const paragraphIndex = counterRef.current.paragraphs;
+        candidate = paragraphFromIndex(
+          paragraphIndex,
+          shouldAddDigit('paragraphs', paragraphIndex),
+        );
         counterRef.current.paragraphs += 1;
       } else {
-        candidate = articleFromIndex(counterRef.current.articles);
+        const articleIndex = counterRef.current.articles;
+        candidate = articleFromIndex(
+          articleIndex,
+          shouldAddDigit('articles', articleIndex),
+        );
         counterRef.current.articles += 1;
       }
 
